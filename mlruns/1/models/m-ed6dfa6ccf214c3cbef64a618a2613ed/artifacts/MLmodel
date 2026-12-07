@@ -1,0 +1,24 @@
+artifact_path: /home/yosr/ml_project/mlruns/1/models/m-ed6dfa6ccf214c3cbef64a618a2613ed/artifacts
+flavors:
+  python_function:
+    env:
+      conda: conda.yaml
+      virtualenv: python_env.yaml
+    loader_module: mlflow.sklearn
+    model_path: model.skops
+    predict_fn: predict
+    python_version: 3.12.3
+  sklearn:
+    code: null
+    pickled_model: model.skops
+    serialization_format: skops
+    sklearn_version: 1.9.1
+    skops_trusted_types:
+    - sklearn.tree._tree.Tree
+mlflow_version: 3.18.0
+model_id: m-ed6dfa6ccf214c3cbef64a618a2613ed
+model_size_bytes: 2591597
+model_uuid: m-ed6dfa6ccf214c3cbef64a618a2613ed
+prompts: null
+run_id: a28d58526814421da27f01ec6a20bd10
+utc_time_created: '2026-11-30 14:57:32.992718'

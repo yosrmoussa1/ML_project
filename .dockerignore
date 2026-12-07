@@ -1,0 +1,10 @@
+venv/
+__pycache__/
+*.pyc
+.pytest_cache/
+.git/
+mlruns/
+mlflow.db
+adult_data/
+.ipynb_checkpoints/
+test_*.py
