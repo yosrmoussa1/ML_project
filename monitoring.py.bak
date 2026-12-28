@@ -1,0 +1,306 @@
+"""monitoring.py : MLflow / API -> Elasticsearch (atelier 7)."""
+
+import json
+import logging
+import os
+import queue
+import re
+import socket
+import sys
+import threading
+import time
+from contextlib import contextmanager
+from datetime import datetime, timezone
+
+import mlflow
+from mlflow.tracking import MlflowClient
+
+try:
+    from elasticsearch import Elasticsearch
+except ImportError:
+    Elasticsearch = None
+
+logger = logging.getLogger("monitoring")
+
+DEFAULT_ES_URL = "http://localhost:9200"
+RETRY_DELAY_SECONDS = 30
+
+RUNS_MAPPING = {
+    "dynamic_templates": [
+        {"metric_floats": {"match": "metric_*", "mapping": {"type": "float"}}},
+        {"param_keywords": {"match": "param_*", "mapping": {"type": "keyword"}}},
+        {"metrics_floats": {"path_match": "metrics.*", "mapping": {"type": "float"}}},
+        {"params_keywords": {"path_match": "params.*", "mapping": {"type": "keyword"}}},
+    ],
+    "properties": {
+        "@timestamp": {"type": "date"},
+        "run_id": {"type": "keyword"},
+        "run_name": {"type": "keyword"},
+        "experiment_id": {"type": "keyword"},
+        "experiment_name": {"type": "keyword"},
+        "status": {"type": "keyword"},
+        "model_type": {"type": "keyword"},
+        "host": {"type": "keyword"},
+        "duration_seconds": {"type": "float"},
+        "metric_accuracy": {"type": "float"},
+        "metric_roc_auc": {"type": "float"},
+        "metric_f1": {"type": "float"},
+        "param_n_estimators": {"type": "keyword"},
+        "param_max_depth": {"type": "keyword"},
+        "params": {"type": "object", "dynamic": True},
+        "metrics": {"type": "object", "dynamic": True},
+    },
+}
+
+PREDICTIONS_MAPPING = {
+    "dynamic_templates": [
+        {
+            "features_keywords": {
+                "path_match": "features.*",
+                "match_mapping_type": "string",
+                "mapping": {"type": "keyword"},
+            }
+        }
+    ],
+    "properties": {
+        "@timestamp": {"type": "date"},
+        "service": {"type": "keyword"},
+        "host": {"type": "keyword"},
+        "status": {"type": "keyword"},
+        "event": {"type": "keyword"},
+        "prediction": {"type": "integer"},
+        "label": {"type": "keyword"},
+        "probability": {"type": "float"},
+        "latency_ms": {"type": "float"},
+        "model_path": {"type": "keyword"},
+        "error": {"type": "text"},
+        "features": {
+            "properties": {
+                "age": {"type": "integer"},
+                "education_num": {"type": "integer"},
+                "hours_per_week": {"type": "integer"},
+                "capital_gain": {"type": "float"},
+                "capital_loss": {"type": "float"},
+            }
+        },
+    },
+}
+
+_state = {"client": None, "down_until": 0.0, "indices_ready": False}
+_state_lock = threading.Lock()
+
+
+def runs_index():
+    return os.getenv("ES_RUNS_INDEX", "mlflow-metrics")
+
+
+def predictions_index():
+    return os.getenv("ES_PREDICTIONS_INDEX", "api-predictions")
+
+
+def is_enabled():
+    if Elasticsearch is None:
+        return False
+    return os.getenv("MONITORING_ENABLED", "true").strip().lower() not in (
+        "0", "false", "no", "off",
+    )
+
+
+def now_iso():
+    return datetime.now(timezone.utc).isoformat()
+
+
+def get_client():
+    if not is_enabled():
+        return None
+    with _state_lock:
+        if _state["client"] is None:
+            _state["client"] = Elasticsearch(
+                os.getenv("ELASTICSEARCH_URL", DEFAULT_ES_URL),
+                request_timeout=3,
+                max_retries=0,
+            )
+        return _state["client"]
+
+
+def reset_state():
+    with _state_lock:
+        _state.update({"client": None, "down_until": 0.0, "indices_ready": False})
+
+
+def ensure_indices(client=None):
+    """Crée templates + index (idempotent)."""
+    client = client or get_client()
+    if client is None:
+        return False
+    targets = {runs_index(): RUNS_MAPPING, predictions_index(): PREDICTIONS_MAPPING}
+    for name, mapping in targets.items():
+        client.indices.put_index_template(
+            name=f"{name}-template",
+            index_patterns=[name],
+            template={
+                "settings": {"number_of_shards": 1, "number_of_replicas": 0},
+                "mappings": mapping,
+            },
+        )
+        if not client.indices.exists(index=name):
+            client.indices.create(index=name)
+    return True
+
+
+def index_document(index, doc, doc_id=None):
+    """Indexe un document. Retourne True/False, ne lève jamais d'exception."""
+    client = get_client()
+    if client is None or time.time() < _state["down_until"]:
+        return False
+    try:
+        if not _state["indices_ready"]:
+            ensure_indices(client)
+            _state["indices_ready"] = True
+        client.index(index=index, id=doc_id, document=doc)
+        return True
+    except Exception as exc:  # noqa: BLE001
+        _state["down_until"] = time.time() + RETRY_DELAY_SECONDS
+        logger.warning("Elasticsearch injoignable (%s)", type(exc).__name__)
+        return False
+
+
+_async_queue = queue.Queue(maxsize=1000)
+_async_worker = {"thread": None}
+
+
+def _worker_loop():
+    while True:
+        index, doc = _async_queue.get()
+        try:
+            index_document(index, doc)
+        finally:
+            _async_queue.task_done()
+
+
+def index_document_async(index, doc):
+    """Envoi en arrière-plan : l'API n'attend jamais Elasticsearch."""
+    if not is_enabled():
+        return False
+    with _state_lock:
+        thread = _async_worker["thread"]
+        if thread is None or not thread.is_alive():
+            thread = threading.Thread(target=_worker_loop, daemon=True)
+            thread.start()
+            _async_worker["thread"] = thread
+    try:
+        _async_queue.put_nowait((index, doc))
+        return True
+    except queue.Full:
+        return False
+
+
+# ----------------------------- runs MLflow ----------------------------- #
+
+def _safe_key(name):
+    return re.sub(r"[^0-9A-Za-z_]", "_", str(name))
+
+
+def build_run_document(run, experiment_name=None, status=None, duration=None):
+    info, data = run.info, run.data
+    # Run déjà terminé et envoyé après coup (sync) : on garde sa vraie date de fin
+    if status is None and info.end_time:
+        ts = datetime.fromtimestamp(info.end_time / 1000, tz=timezone.utc).isoformat()
+    else:
+        ts = now_iso()
+    doc = {
+        "@timestamp": ts,
+        "run_id": info.run_id,
+        "run_name": info.run_name or data.tags.get("mlflow.runName", ""),
+        "experiment_id": str(info.experiment_id),
+        "experiment_name": experiment_name or "",
+        "status": status or info.status,
+        "host": socket.gethostname(),
+        "params": {},
+        "metrics": {},
+    }
+    if duration is None and info.end_time and info.start_time:
+        duration = (info.end_time - info.start_time) / 1000.0
+    if duration is not None:
+        doc["duration_seconds"] = round(float(duration), 3)
+    for key, value in data.params.items():
+        doc["params"][_safe_key(key)] = str(value)
+        doc[f"param_{_safe_key(key)}"] = str(value)
+    for key, value in data.metrics.items():
+        doc["metrics"][_safe_key(key)] = float(value)
+        doc[f"metric_{_safe_key(key)}"] = float(value)
+    if "model_type" in data.params:
+        doc["model_type"] = data.params["model_type"]
+    return doc
+
+
+def log_mlflow_run(run_id, status=None, duration=None, client=None):
+    """Lit un run MLflow et l'envoie à ES (id du document = run_id)."""
+    if not is_enabled():
+        return False
+    try:
+        client = client or MlflowClient()
+        run = client.get_run(run_id)
+        experiment = client.get_experiment(run.info.experiment_id)
+        doc = build_run_document(run, experiment.name, status, duration)
+    except Exception as exc:  # noqa: BLE001
+        logger.warning("Lecture du run %s impossible : %s", run_id, exc)
+        return False
+    return index_document(runs_index(), doc, doc_id=run_id)
+
+
+@contextmanager
+def monitored_run(run_name=None, **kwargs):
+    """Remplace mlflow.start_run : mesure la durée, détecte l'échec, envoie à ES."""
+    started = time.monotonic()
+    status = "FINISHED"
+    with mlflow.start_run(run_name=run_name, **kwargs) as run:
+        try:
+            yield run
+        except BaseException:
+            status = "FAILED"
+            raise
+        finally:
+            log_mlflow_run(
+                run.info.run_id, status=status, duration=time.monotonic() - started
+            )
+
+
+# --------------------------- prédictions API --------------------------- #
+
+_json_logger = logging.getLogger("adult.predictions")
+
+
+def setup_json_logging():
+    """Une ligne JSON par prédiction sur stdout (lue par Filebeat)."""
+    if _json_logger.handlers:
+        return
+    handler = logging.StreamHandler(sys.stdout)
+    handler.setFormatter(logging.Formatter("%(message)s"))
+    _json_logger.addHandler(handler)
+    _json_logger.setLevel(logging.INFO)
+    _json_logger.propagate = False
+
+
+def log_prediction(features, prediction=None, label=None, probability=None,
+                   latency_ms=None, status="success", error=None, model_path=None):
+    doc = {
+        "@timestamp": now_iso(),
+        "service": "adult-income-api",
+        "host": socket.gethostname(),
+        "event": "prediction",
+        "status": status,
+        "features": features,
+    }
+    if prediction is not None:
+        doc["prediction"] = int(prediction)
+        doc["label"] = label
+        doc["probability"] = float(probability)
+    if latency_ms is not None:
+        doc["latency_ms"] = round(float(latency_ms), 3)
+    if model_path:
+        doc["model_path"] = model_path
+    if error:
+        doc["error"] = str(error)[:500]
+    _json_logger.info(json.dumps(doc, default=str))
+    return index_document_async(predictions_index(), doc)

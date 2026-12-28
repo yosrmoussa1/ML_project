@@ -30,7 +30,6 @@ Variables d'environnement :
                  est cherché à côté : <nom>_scaler.joblib.
     DATA_PATH  : données utilisées par /retrain (défaut : adult.zip).
 """
-
 import os
 import threading
 from contextlib import asynccontextmanager
@@ -44,7 +43,6 @@ from model_pipeline import encode_raw_input, load_model, predict_model, retrain
 DEFAULT_MODEL_PATH = "model.joblib"
 DEFAULT_DATA_PATH = "adult.zip"
 retrain_lock = threading.Lock()  # un seul réentraînement à la fois
-
 # Objets chargés au démarrage (modèle + scaler), partagés par les routes
 artifacts = {"model": None, "scaler": None}
 

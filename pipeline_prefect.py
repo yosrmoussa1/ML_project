@@ -17,7 +17,7 @@ Lancement :
 MLflow :
     Enregistrement des paramètres, métriques et modèles.
 """
-
+import os
 import argparse
 import subprocess
 import mlflow
@@ -26,7 +26,7 @@ import mlflow.sklearn
 from prefect import flow, get_run_logger, task
 
 import main as steps
-
+from monitoring import monitored_run
 # --------------------------------------------------------------------------- #
 # CONFIGURATION DOCKER
 # --------------------------------------------------------------------------- #
@@ -40,7 +40,8 @@ DOCKER_PORT = "8000"
 # --------------------------------------------------------------------------- #
 
 # Dossier local dans lequel MLflow enregistre les expériences
-mlflow.set_tracking_uri("sqlite:///mlflow.db")
+# mlflow.set_tracking_uri("sqlite:///mlflow.db")
+mlflow.set_tracking_uri(os.getenv("MLFLOW_TRACKING_URI", "sqlite:///mlflow.db"))
 
 # Nom de l'expérience
 mlflow.set_experiment("Adult Income")
@@ -206,7 +207,7 @@ def train_flow(
 ):
     """Préparation des données, entraînement et sauvegarde."""
 
-    with mlflow.start_run(run_name="prefect-train"):
+    with monitored_run(run_name="prefect-train"):
 
         # Enregistrer les paramètres
         mlflow.log_param("model_type", model_type)
@@ -266,7 +267,7 @@ def evaluate_flow(
 ):
     """Chargement du modèle et évaluation."""
 
-    with mlflow.start_run(run_name="prefect-evaluate"):
+    with monitored_run(run_name="prefect-evaluate"):
 
         # Préparation des données de test
         _, X_test, _, y_test, _ = prepare_task(data_path)
@@ -349,7 +350,7 @@ def all_flow(
     code_flow(skip_install=skip_install)
 
     # Démarrer une exécution MLflow
-    with mlflow.start_run(run_name="prefect-all"):
+    with monitored_run(run_name="prefect-all"):
 
         # Enregistrer les paramètres
         mlflow.log_param("model_type", model_type)

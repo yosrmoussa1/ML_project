@@ -1,0 +1,61 @@
+INFO:     Started server process [35430]
+INFO:     Waiting for application startup.
+INFO:     Application startup complete.
+INFO:     Uvicorn running on http://127.0.0.1:8000 (Press CTRL+C to quit)
+Model loaded from model.joblib
+INFO:     127.0.0.1:50510 - "GET /health HTTP/1.1" 200 OK
+Registered model 'AdultIncomeModel-gb' already exists. Creating a new version of this model...
+Created version '15' of model 'AdultIncomeModel-gb'.
+
+=== Modèle réentraîné ===
+accuracy      : 0.864
+precision     : 0.798
+recall        : 0.579
+f1            : 0.671
+roc_auc       : 0.917
+avg_precision : 0.804
+
+Matrice de confusion (lignes = réel, colonnes = prédit) :
+[[8862  427]
+ [1230 1692]]
+
+               precision    recall  f1-score   support
+
+       <=50K       0.88      0.95      0.91      9289
+        >50K       0.80      0.58      0.67      2922
+
+    accuracy                           0.86     12211
+   macro avg       0.84      0.77      0.79     12211
+weighted avg       0.86      0.86      0.86     12211
+
+Modèle sauvegardé : model.joblib
+Scaler sauvegardé : model_scaler.joblib
+INFO:     127.0.0.1:50514 - "POST /retrain HTTP/1.1" 200 OK
+Registered model 'AdultIncomeModel-knn' already exists. Creating a new version of this model...
+Created version '9' of model 'AdultIncomeModel-knn'.
+
+=== Modèle réentraîné ===
+accuracy      : 0.847
+precision     : 0.700
+recall        : 0.630
+f1            : 0.663
+roc_auc       : 0.890
+avg_precision : 0.724
+
+Matrice de confusion (lignes = réel, colonnes = prédit) :
+[[8500  789]
+ [1080 1842]]
+
+               precision    recall  f1-score   support
+
+       <=50K       0.89      0.92      0.90      9289
+        >50K       0.70      0.63      0.66      2922
+
+    accuracy                           0.85     12211
+   macro avg       0.79      0.77      0.78     12211
+weighted avg       0.84      0.85      0.84     12211
+
+Modèle sauvegardé : model.joblib
+Scaler sauvegardé : model_scaler.joblib
+INFO:     127.0.0.1:44924 - "POST /retrain HTTP/1.1" 200 OK
+INFO:     127.0.0.1:44764 - "POST /retrain HTTP/1.1" 422 Unprocessable Entity

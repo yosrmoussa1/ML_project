@@ -20,6 +20,7 @@ RUN pip install --no-cache-dir -r requirements-api.txt
 # Copier les fichiers nécessaires au fonctionnement de l'API
 COPY app.py .
 COPY model_pipeline.py .
+COPY monitoring.py .
 COPY model.joblib .
 COPY model_scaler.joblib .
 COPY adult.zip .

@@ -9,6 +9,7 @@ Objectif : prédire si un individu gagne >50K $/an (classification binaire).
 """
 
 import os
+import tempfile
 import zipfile
 
 import joblib
@@ -30,6 +31,8 @@ from sklearn.model_selection import StratifiedKFold, cross_val_score, train_test
 from sklearn.neighbors import KNeighborsClassifier
 from sklearn.preprocessing import StandardScaler
 
+from monitoring import monitored_run
+
 RANDOM_STATE = 42
 
 # --------------------------------------------------------------------------- #
@@ -37,11 +40,10 @@ RANDOM_STATE = 42
 # --------------------------------------------------------------------------- #
 
 # Stockage local des expériences MLflow
-mlflow.set_tracking_uri("sqlite:///mlflow.db")
-
-# Nom de l'expérience
+mlflow.set_tracking_uri(
+    os.getenv("MLFLOW_TRACKING_URI", "sqlite:///mlflow.db")
+)
 mlflow.set_experiment("Adult Income")
-
 COLUMNS = [
     "age",
     "workclass",
@@ -320,10 +322,7 @@ def retrain(
     hyperparams = hyperparams or {}
 
     # Création d'une exécution MLflow
-    with mlflow.start_run(
-        run_name=f"retrain-{model_type}"
-    ):
-
+    with monitored_run(run_name=f"retrain-{model_type}"):
         # 1. Préparation des données
         X_train, X_test, y_train, y_test, scaler = prepare_data(
             data_path
@@ -364,8 +363,20 @@ def retrain(
         # 6. Enregistrement du modèle dans MLflow
         mlflow.sklearn.log_model(
             sk_model=model,
-            artifact_path="model",
+            name="model",
+            registered_model_name=f"AdultIncomeModel-{model_type}",
+            skops_trusted_types=["sklearn.tree._tree.Tree"],
         )
+
+        # Copie du modèle dans l'onglet Artifacts du run (dossier sklearn_model/)
+        with tempfile.TemporaryDirectory() as tmp:
+            dossier = os.path.join(tmp, "sklearn_model")
+            mlflow.sklearn.save_model(
+                model,
+                dossier,
+                skops_trusted_types=["sklearn.tree._tree.Tree"],
+            )
+            mlflow.log_artifacts(dossier, artifact_path="sklearn_model")
 
         # 7. Sauvegarde locale du modèle et du scaler
         save_model(

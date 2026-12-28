@@ -1,0 +1,20 @@
+metricbeat.modules:
+  # Machine : CPU, mémoire, disque, réseau
+  - module: system
+    metricsets: [cpu, load, memory, network, process_summary, filesystem, fsstat]
+    period: 10s
+
+  # Docker : CPU et mémoire de chaque conteneur
+  - module: docker
+    metricsets: [container, cpu, memory, network, info]
+    hosts: ["unix:///var/run/docker.sock"]
+    period: 10s
+
+output.elasticsearch:
+  hosts: ["http://elasticsearch:9200"]
+
+setup.kibana:
+  host: "http://kibana:5601"
+setup.dashboards.enabled: true
+
+logging.level: info

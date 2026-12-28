@@ -1,0 +1,38 @@
+filebeat.inputs:
+  # 1) Événements JSON écrits par monitoring.py (entraînements MLflow)
+  - type: filestream
+    id: ml-pipeline-events
+    paths:
+      - /logs/*.jsonl
+    parsers:
+      - ndjson:
+          target: "pipeline"
+          add_error_key: true
+    fields:
+      log_source: ml_pipeline
+    fields_under_root: true
+
+  # 2) Journaux texte de l'API (uvicorn), envoyés avec tee
+  - type: filestream
+    id: api-logs
+    paths:
+      - /logs/*.log
+    fields:
+      log_source: api
+    fields_under_root: true
+
+  # 3) Journaux des conteneurs Docker (Elasticsearch, Kibana, ...)
+  - type: filestream
+    id: docker-containers
+    paths:
+      - /var/lib/docker/containers/*/*.log
+    parsers:
+      - container: ~
+    fields:
+      log_source: docker
+    fields_under_root: true
+
+output.logstash:
+  hosts: ["logstash:5044"]
+
+logging.level: info

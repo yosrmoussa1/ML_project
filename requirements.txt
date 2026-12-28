@@ -12,6 +12,5 @@ black
 flake8
 bandit
 pytest
-fastapi
-uvicorn
 httpx
+elasticsearch>=8.11,<9
