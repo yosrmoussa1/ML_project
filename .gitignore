@@ -1,0 +1,35 @@
+# Environnement Python
+venv/
+.venv/
+__pycache__/
+*.py[cod]
+
+# Sauvegardes
+*.bak
+*.bak*
+*~
+
+# Modèles entraînés
+*.joblib
+*.pkl
+*.pickle
+
+# MLflow
+mlruns/
+mlflow.db*
+
+# Logs
+logs/
+*.log
+
+# Secrets
+.env
+.env.*
+!.env.example
+
+# Fichiers système
+.DS_Store
+Thumbs.db
+
+# Dataset
+adult.zip
